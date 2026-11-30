@@ -1,7 +1,8 @@
 import * as http from 'node:http';
 import { loadEnvFile } from 'movies-series-fetcher/lib';
-import { MANIFEST, parseStreamId, StreamIdError, streamResponse } from './stremio.js';
+import { MANIFEST, parseStreamId, StreamIdError, streamResponse, TVP_CATALOGS } from './stremio.js';
 import { getStreams, lastWarnings, streamCacheSize, UpstreamNotFoundError } from './handler.js';
+import { getTvpCatalog, getTvpMeta, isTvpId, parseTvpStreamId } from './tvp.js';
 import { landingHtml } from './landing.js';
 import { handleProxy } from './proxy.js';
 import { startWarmup } from './warmup.js';
@@ -90,9 +91,54 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // /stream/{movie|series}/{id}.json
+    // /catalog/{type}/{catalogId}.json — TVP-native catalogs. Stremio passes
+    // extras as a path segment (/catalog/series/tvp-seriale/skip=100.json);
+    // plain query params are honored too. Only the TVP catalogs are served.
+    const cm = /^\/catalog\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/.exec(path);
+    if (cm) {
+      const type = cm[1] === 'series' ? 'series' : 'movie';
+      const wanted = TVP_CATALOGS.find((c) => c.type === type)?.id;
+      if (cm[2] !== wanted) {
+        sendError(res, 404, `Unknown catalog ${cm[2]} for type ${type}`);
+        return;
+      }
+      const extras = new URLSearchParams(cm[3] ?? '');
+      const skip = Math.max(0, Number(extras.get('skip') ?? url.searchParams.get('skip')) || 0);
+      const search = extras.get('search') ?? url.searchParams.get('search') ?? undefined;
+      sendJson(res, 200, await getTvpCatalog(type, { skip, search }));
+      return;
+    }
+
+    // /meta/{type}/{tvpId}.json — TVP-native meta only (tt: metas stay
+    // with Cinemeta). A detail that fails to load is a normal meta miss.
+    const mm = /^\/meta\/(movie|series)\/([^/]+?)(?:\.json)?$/.exec(path);
+    if (mm) {
+      let rawId = mm[2];
+      try {
+        rawId = decodeURIComponent(rawId);
+      } catch {
+        /* keep raw */
+      }
+      if (!isTvpId(rawId)) {
+        sendError(res, 404, `Not a TVP id: ${rawId}`);
+        return;
+      }
+      const meta = await getTvpMeta(mm[1] === 'series' ? 'series' : 'movie', rawId);
+      sendJson(res, 200, { meta }); // null on miss — like empty stream lists
+      return;
+    }
+
+    // /stream/{movie|series}/{id}.json — tt: (TMDB pipeline) or tvp: (TVP-native)
     const m = /^\/stream\/(movie|series)\/([^/]+)$/.exec(path);
     if (m) {
+      // tvp: ids carry no TMDB identity — resolve direct, fail soft to [];
+      // malformed tvp: ids answer [] without any upstream call
+      const tvpParsed = parseTvpStreamId(m[2]);
+      if (tvpParsed || isTvpId(m[2])) {
+        const outcome = tvpParsed ? await getStreams(tvpParsed) : { streams: [], warnings: [] };
+        sendJson(res, 200, streamResponse(outcome.streams));
+        return;
+      }
       if (requiresTmdb(res)) return;
       const parsed = parseStreamId(m[1], m[2]);
       const outcome = await getStreams(parsed);

@@ -1,11 +1,15 @@
 # polish-http-stremio-addon
 
-Stremio HTTP addon exposing stream links from 17 Polish streaming sites,
+Stremio HTTP addon exposing stream links from 19 Polish streaming sites,
 powered by [movies-series-fetcher](https://github.com/GrzegorzWalewski/polish-movies-and-series-fetcher).
 
 Embed URLs from known hosters are resolved server-side into **direct playable
 URLs**; everything else falls back to an **external link** that opens the site
 page in your browser. No playback of premium content.
+
+The addon also serves two TVP-native catalogs — **TVP Seriale** and **TVP
+Filmy** — browsable and searchable directly in Stremio with `tvp:` ids and
+TVP's own season/episode numbering (see [TVP Seriale / TVP Filmy](#tvp-seriale--tvp-filmy)).
 
 Currently resolvable hosters (all fail soft — an unresolvable embed just
 stays an external link):
@@ -17,11 +21,30 @@ stays an external link):
 | fsst.online & friends (filemoon, savefiles, luluvdo, bigwarp, strmup…) | seriale.vip, filman | P.A.C.K.E.R. unpack |
 | voe / dood / vidmoly / vidoza | ekino, filman, seriale.vip | per-hoster decode |
 | ok.ru | dokumentalne.net | `data-options` metadata → HLS |
-| vod.tvp.pl | iitv.info (official TVP links) | TVP VOD JSON API → tokenized HLS |
+| vod.tvp.pl | direct tvp provider (movies + series) + iitv.info (official TVP links) | TVP VOD JSON API → tokenized HLS |
 | streamtape (mirrors) | (none currently) | ideoolink / `robot()` construction |
 
 Hosters rotate domains and re-obfuscate often — the resolved set shrinks and
 grows over time. Rows that stay unresolved are labeled `(open in browser)`.
+
+## TVP Seriale / TVP Filmy
+
+Two TVP-native catalogs — **TVP Seriale** (`tvp-seriale`) and **TVP Filmy**
+(`tvp-filmy`) — let Stremio browse and search vod.tvp.pl directly. Their items
+carry `tvp:` ids (TVP's own product ids) served end-to-end by this addon:
+catalog → meta → streams.
+
+Why they exist: TVP numbers some series differently than TMDB — daily soaps
+count episodes continuously (*Na sygnale* S10E961 is episode 961), so a TMDB
+round-trip lands on the wrong episode. The TVP catalogs therefore use TVP's
+own season/episode numbering everywhere, and `tvp:` stream ids skip the
+TMDB/provider pipeline entirely — they resolve to one direct, pre-signed
+HLS/DASH row.
+
+Limits: paid titles (prapremiery) stay listed (numbering stays complete), and
+some titles are geo-locked to Polish IPs — enforced server-side by TVP. Both
+cases fail soft to an external link to the item's vod.tvp.pl page (no stream
+row); only items with no known page URL fail soft to an empty stream list.
 
 ## Setup
 
@@ -55,9 +78,13 @@ npm start
 Install URL: `http://<server-ip>:7777/manifest.json` (localhost only — Stremio requires HTTPS for anything else, see below).
 
 - `/` — install landing page
-- `/manifest.json` — Stremio manifest (`stream` resource, `movie` + `series`, `tt` prefix)
+- `/manifest.json` — Stremio manifest (`stream` + `catalog` + `meta` resources, `movie` + `series`, `tt` and `tvp` prefixes)
+- `/catalog/series/tvp-seriale.json` — TVP Seriale catalog (`search` / `skip` extras, e.g. `/catalog/series/tvp-seriale/search=na%20sygnale.json`)
+- `/catalog/movie/tvp-filmy.json` — TVP Filmy catalog
+- `/meta/series/tvp:277715.json` — TVP-native meta (series details enumerate every episode with TVP numbering)
 - `/stream/movie/tt0088083.json` — Seksmisja
 - `/stream/series/tt0903747:2:1.json` — The Witcher S2E1
+- `/stream/series/tvp:277715:10:961.json` — Na sygnale S10E961 (TVP-native season/episode numbers)
 - `/healthz` — status + last provider warnings (`?limit=50` for more; default 10)
 
 ```json

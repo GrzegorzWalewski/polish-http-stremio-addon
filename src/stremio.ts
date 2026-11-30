@@ -27,6 +27,33 @@ export interface Manifest {
   idPrefixes: string[];
 }
 
+export interface ManifestCatalog {
+  type: StremioType;
+  id: string;
+  name: string;
+  extraSupported?: { name: string }[];
+}
+
+/**
+ * TVP-native catalogs — items carry tvp: ids served end-to-end by this
+ * addon (catalog → meta → streams) with TVP's own season/episode
+ * numbering; see src/tvp.ts for why they bypass the TMDB pipeline.
+ */
+export const TVP_CATALOGS: ManifestCatalog[] = [
+  {
+    type: 'series',
+    id: 'tvp-seriale',
+    name: 'TVP Seriale',
+    extraSupported: [{ name: 'search' }, { name: 'skip' }],
+  },
+  {
+    type: 'movie',
+    id: 'tvp-filmy',
+    name: 'TVP Filmy',
+    extraSupported: [{ name: 'search' }, { name: 'skip' }],
+  },
+];
+
 export const MANIFEST: Manifest = {
   id: ADDON_ID,
   version: ADDON_VERSION,
@@ -34,11 +61,13 @@ export const MANIFEST: Manifest = {
   description:
     'Stream links from 17 Polish streaming sites (movies-series-fetcher). Direct URLs where a resolver can produce them, otherwise a link that opens the page in a browser.',
   resources: [
-    { name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] },
+    { name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'tvp'] },
+    { name: 'catalog', types: ['movie', 'series'], idPrefixes: ['tvp'] },
+    { name: 'meta', types: ['movie', 'series'], idPrefixes: ['tvp'] },
   ],
   types: ['movie', 'series'],
-  catalogs: [],
-  idPrefixes: ['tt'],
+  catalogs: TVP_CATALOGS,
+  idPrefixes: ['tt', 'tvp'],
 };
 
 /** Raised for malformed Stremio ids — the server maps it to HTTP 400. */

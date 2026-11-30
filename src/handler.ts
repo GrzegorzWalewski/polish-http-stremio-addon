@@ -19,6 +19,7 @@ import {
   type StreamMeta,
   toStremioStreams,
 } from './stremio.js';
+import { resolveTvpStream, type ParsedTvpStreamId } from './tvp.js';
 
 /**
  * Ceiling per provider. On the server CPU a cold FlareSolverr solve takes
@@ -242,18 +243,88 @@ export async function resolveStage(results: StreamResult[]): Promise<StreamResul
   return out;
 }
 
+/** Cache key per stream id — tt: and tvp: ids never collide. */
+function streamCacheKey(parsed: ParsedStreamId | ParsedTvpStreamId): string {
+  if ('kind' in parsed) {
+    return parsed.kind === 'movie'
+      ? `movie:tvp:${parsed.productId}`
+      : `series:tvp:${parsed.serialId}:${parsed.season}:${parsed.episode}`;
+  }
+  return `${parsed.type}:${parsed.imdbId}:${parsed.season ?? ''}:${parsed.episode ?? ''}`;
+}
+
 /**
- * Full pipeline: parse → cache → TMDB (imdb) → absolute episode →
- * provider sweep → classify → map. Never rethrows provider errors —
- * they become warnings; only auth/id errors propagate as HTTP errors.
+ * TVP-native rows: resolve → probe/proxy — the same pipeline other direct
+ * rows use. No TMDB identity and no provider sweep: tvp: ids bypass both
+ * and map to a single pre-signed adaptive row. Blocked items (payable,
+ * loginRequired, source-less playlist) keep their vod.tvp.pl page URL —
+ * it becomes an external row through the same mapping every other
+ * unplayable row uses. Unknown ids and webUrl-less misses fail-soft to [].
  */
-export async function getStreams(parsed: ParsedStreamId): Promise<StreamOutcome> {
-  const cacheKey = `${parsed.type}:${parsed.imdbId}:${parsed.season ?? ''}:${parsed.episode ?? ''}`;
+async function tvpStreamOutcome(parsed: ParsedTvpStreamId): Promise<StreamOutcome> {
+  const resolved = await resolveTvpStream(parsed);
+
+  const meta: StreamMeta = {
+    name: 'TVP VOD',
+    season: parsed.kind === 'series' ? parsed.season : undefined,
+    episode: parsed.kind === 'series' ? parsed.episode : undefined,
+  };
+
+  if (!resolved?.url) {
+    const webUrl = resolved?.webUrl;
+    if (!webUrl) return { streams: [], warnings: [] };
+    // blocked-but-known: external vod.tvp.pl row instead of a dead end.
+    // The row skips resolveStage (no probe/warm-up for a browser page) and
+    // takes toStremioStreams' external mapping like every unplayable row
+    const row: StreamResult = {
+      provider: 'tvp',
+      quality: null,
+      language: 'PL',
+      url: webUrl,
+      label: 'TVP VOD (płatne)',
+    };
+    return {
+      streams: toStremioStreams([row], { ...meta, name: 'TVP VOD (płatne)' }),
+      warnings: [],
+    };
+  }
+
+  const row: StreamResult = {
+    provider: 'tvp',
+    quality: null, // adaptive master (224p→1080p) — the addon probe decides
+    language: 'PL', // TVP VOD serves Polish audio (native or lektor)
+    url: resolved.url,
+    label: 'TVP VOD',
+  };
+  const rows = await resolveStage([row]);
+  return { streams: toStremioStreams(rows, meta), warnings: [] };
+}
+
+/**
+ * Full pipeline: parse → cache → [tvp: direct resolve | TMDB (imdb) →
+ * absolute episode → provider sweep] → classify → map. Never rethrows
+ * provider errors — they become warnings; only auth/id errors propagate
+ * as HTTP errors.
+ */
+export async function getStreams(
+  parsed: ParsedStreamId | ParsedTvpStreamId
+): Promise<StreamOutcome> {
+  const cacheKey = streamCacheKey(parsed);
 
   const cached = streamCache.get(cacheKey);
   if (cached) return cached;
 
   const outcome = await flight.run(cacheKey, async (): Promise<StreamOutcome> => {
+    if ('kind' in parsed) {
+      const tvpOutcome = await tvpStreamOutcome(parsed);
+      streamCache.set(
+        cacheKey,
+        tvpOutcome,
+        tvpOutcome.streams.length > 0 ? SUCCESS_TTL_MS : ALL_WARNED_TTL_MS
+      );
+      return tvpOutcome;
+    }
+
     const media = await resolveMediaDetailsFromImdb(parsed.imdbId, parsed.type === 'movie' ? 'movie' : 'tv');
     if (!media) throw new UpstreamNotFoundError(parsed.imdbId);
 

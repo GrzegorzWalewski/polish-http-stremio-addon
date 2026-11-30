@@ -40,6 +40,11 @@ export function landingHtml(origin: string): string {
 <p>Manifest URL: <code id="murl">${escapeHtml(manifestUrl)}</code></p>
 <h2>Providers (${names.length})</h2>
 <ul>${names.map((n) => `<li>${n}</li>`).join('')}</ul>
+<h2>TVP catalogs</h2>
+<p>Two TVP-native catalogs — <strong>TVP Seriale</strong> and <strong>TVP Filmy</strong> — browse and search
+vod.tvp.pl directly in Stremio with <code>tvp:</code> ids. TVP numbers some series differently than TMDB
+(daily soaps count episodes continuously), so these catalogs use TVP's own season/episode numbering
+end-to-end. Paid or Poland-only (geo-locked) titles stay listed and fail-soft to an external vod.tvp.pl link (no stream row).</p>
 <p class="note">No playback of premium content; unresolvable hosts open the site page in your browser.
 Requires TMDB_READ_TOKEN (and optionally FLARESOLVERR_URL / FILMAN_CC_COOKIE) configured server-side in .env.</p>
 <script>
