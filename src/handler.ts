@@ -37,6 +37,11 @@ const RESOLVE_STAGE_BUDGET_MS = 16_000;
 const ABSOLUTE_EPISODE_TTL_MS = 6 * 60 * 60 * 1000;
 const SUCCESS_TTL_MS = 30 * 60 * 1000;
 const ALL_WARNED_TTL_MS = 5 * 60 * 1000;
+/**
+ * Empty tvp: outcomes are usually one transient TVP blip, not a verdict —
+ * re-probe after a minute instead of poisoning the episode id for 5 min.
+ */
+const TVP_EMPTY_TTL_MS = 60_000;
 
 export class UpstreamNotFoundError extends Error {
   constructor(imdbId: string) {
@@ -320,7 +325,8 @@ export async function getStreams(
       streamCache.set(
         cacheKey,
         tvpOutcome,
-        tvpOutcome.streams.length > 0 ? SUCCESS_TTL_MS : ALL_WARNED_TTL_MS
+        // empties are often a transient TVP blip — don't cache them long
+        tvpOutcome.streams.length > 0 ? SUCCESS_TTL_MS : TVP_EMPTY_TTL_MS
       );
       return tvpOutcome;
     }

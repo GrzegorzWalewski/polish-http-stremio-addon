@@ -733,3 +733,131 @@ describe('getStreams — tt: regression', () => {
     expect(fetchedUrls().some((u) => u.includes('vod.tvp.pl'))).toBe(false);
   });
 });
+
+// --- tvpFetchText retry ---------------------------------------------------------
+
+describe('tvpFetchText retry (inherited by every tvp surface)', () => {
+  it('retries a 5xx once, then resolves — 2 attempts on the same URL', async () => {
+    route([[tvpPlaylistUrl(5003), () => jsonResponse(playlistBody)]]);
+    fetchMock.mockImplementationOnce(async () => new Response('{"error":"internal"}', { status: 500 }));
+
+    const resolved = await resolveTvpStream({ kind: 'movie', productId: 5003 });
+
+    expect(resolved).toEqual({ url: HLS_SRC });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchedUrls()).toEqual([tvpPlaylistUrl(5003), tvpPlaylistUrl(5003)]);
+  });
+
+  it('retries a 429 once, then resolves', async () => {
+    route([[tvpPlaylistUrl(5004), () => jsonResponse(playlistBody)]]);
+    fetchMock.mockImplementationOnce(async () => new Response('{"error":"rate limited"}', { status: 429 }));
+
+    const resolved = await resolveTvpStream({ kind: 'movie', productId: 5004 });
+
+    expect(resolved).toEqual({ url: HLS_SRC });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchedUrls()).toEqual([tvpPlaylistUrl(5004), tvpPlaylistUrl(5004)]);
+  });
+
+  it('retries once when the first attempt throws (network blip)', async () => {
+    route([
+      [tvpSeasonsUrl(SERIAL_ID), () => jsonResponse([{ id: SEASON_ID, number: 10 }])],
+      [tvpEpisodesUrl(SERIAL_ID, SEASON_ID), () => jsonResponse([episode()])],
+      [tvpPlaylistUrl(EPISODE_ID), () => jsonResponse(playlistBody)],
+    ]);
+    fetchMock.mockImplementationOnce(async () => {
+      throw new TypeError('fetch failed'); // undici-style network error
+    });
+
+    const resolved = await resolveTvpStream({
+      kind: 'series',
+      serialId: SERIAL_ID,
+      season: 10,
+      episode: 961,
+    });
+
+    expect(resolved).toEqual({ url: HLS_SRC, webUrl: EPISODE_WEBURL });
+    expect(fetchedUrls()).toEqual([
+      tvpSeasonsUrl(SERIAL_ID), // attempt 1 — threw, transient → retry
+      tvpSeasonsUrl(SERIAL_ID), // attempt 2 — ok, pipeline continues
+      tvpEpisodesUrl(SERIAL_ID, SEASON_ID),
+      tvpPlaylistUrl(EPISODE_ID),
+    ]);
+  });
+
+  it('fails fast on terminal 4xx — exactly one fetch, empty outcome, no retry', async () => {
+    route([[tvpSeasonsUrl(81001), () => new Response('{"code":"GEOIP_FILTER_FAILED"}', { status: 403 })]]);
+
+    const outcome = await getStreams({ kind: 'series', serialId: 81001, season: 1, episode: 1 });
+
+    expect(outcome).toEqual({ streams: [], warnings: [] });
+    // geo-403 is deterministic — a retry would just burn another 5s
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchedUrls()).toEqual([tvpSeasonsUrl(81001)]);
+  });
+});
+
+// --- tvp: stream-cache TTL --------------------------------------------------------
+
+describe('getStreams — tvp: stream-cache TTL', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('negative-caches an empty tvp outcome for ~60s (not 5min), then re-fetches', async () => {
+    // a lone seasons 403 → unresolvable series → { streams: [] }, one tvp
+    // call per resolve (no detail/meta fetch on this path)
+    route([[tvpSeasonsUrl(82001), () => new Response('{"code":"GEOIP_FILTER_FAILED"}', { status: 403 })]]);
+
+    const first = await getStreams({ kind: 'series', serialId: 82001, season: 1, episode: 1 });
+    expect(first).toEqual({ streams: [], warnings: [] });
+    expect(fetchedUrls()).toEqual([tvpSeasonsUrl(82001)]);
+    const afterFirst = fetchMock.mock.calls.length;
+
+    // +59s: still negative-cached — TVP is not re-asked
+    vi.advanceTimersByTime(59_000);
+    expect(await getStreams({ kind: 'series', serialId: 82001, season: 1, episode: 1 })).toEqual({
+      streams: [],
+      warnings: [],
+    });
+    expect(fetchMock.mock.calls.length).toBe(afterFirst);
+
+    // +61s total: the 60s TTL expired — the resolve pipeline runs again
+    vi.advanceTimersByTime(2_000);
+    expect(await getStreams({ kind: 'series', serialId: 82001, season: 1, episode: 1 })).toEqual({
+      streams: [],
+      warnings: [],
+    });
+    expect(fetchMock.mock.calls.length).toBe(afterFirst + 1);
+    expect(fetchedUrls()).toEqual([tvpSeasonsUrl(82001), tvpSeasonsUrl(82001)]);
+  });
+
+  it('keeps a SUCCESS tvp outcome cached for the full 30min', async () => {
+    route([
+      [tvpSeasonsUrl(313131), () => jsonResponse([{ id: 313132, number: 10 }])],
+      [tvpEpisodesUrl(313131, 313132), () => jsonResponse([episode()])],
+      [tvpPlaylistUrl(EPISODE_ID), () => jsonResponse(playlistBody)],
+      [HLS_SRC, mediaResponse], // the probe of the resolved direct URL
+    ]);
+
+    const first = await getStreams({ kind: 'series', serialId: 313131, season: 10, episode: 961 });
+    expect(first.streams).toHaveLength(1);
+    const afterFirst = fetchMock.mock.calls.length;
+
+    // +29:59 — inside the 30min SUCCESS TTL: no re-fetch
+    vi.advanceTimersByTime(29 * 60 * 1000 + 59_000);
+    const cached = await getStreams({ kind: 'series', serialId: 313131, season: 10, episode: 961 });
+    expect(cached.streams).toHaveLength(1);
+    expect(fetchMock.mock.calls.length).toBe(afterFirst);
+
+    // past 30min: expired — the full pipeline (seasons + episodes + playlist + probe) again
+    vi.advanceTimersByTime(2_000);
+    const fresh = await getStreams({ kind: 'series', serialId: 313131, season: 10, episode: 961 });
+    expect(fresh.streams).toHaveLength(1);
+    expect(fetchMock.mock.calls.length).toBe(afterFirst + 4);
+  });
+});

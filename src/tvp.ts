@@ -35,8 +35,10 @@ import type { StremioType } from './stremio.js';
 const TVP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-/** matches the fetcher's tvp provider — misses fail soft anyway */
-const TVP_TIMEOUT_MS = 10_000;
+/** per-attempt fetch timeout — 2 attempts ≈ the old single 10s worst case */
+const TVP_ATTEMPT_TIMEOUT_MS = 5_000;
+/** attempts per tvpFetchText call: 1 try + 1 retry on transient blips */
+const TVP_MAX_ATTEMPTS = 2;
 
 /** catalog page size — the API's default and maximum */
 const TVP_PAGE_SIZE = 100;
@@ -97,19 +99,28 @@ export function parseTvpStreamId(raw: string): ParsedTvpStreamId | null {
 
 // --- fetch plumbing ----------------------------------------------------------
 
-/** GET a TVP API url as text — null on any failure (never throws). */
+/**
+ * GET a TVP API url as text — null on any failure (never throws).
+ * Transient failures (network error, timeout, 429, 5xx) get exactly one
+ * retry; deterministic 4xx (geo-403, expired ids) fail fast — retrying
+ * can't change a verdict.
+ */
 async function tvpFetchText(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': TVP_UA, Accept: 'application/json' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(TVP_TIMEOUT_MS),
-    });
-    if (!res.ok) return null; // geo-403 / expired id / server error
-    return await res.text();
-  } catch {
-    return null; // network / timeout — every caller fail-softs
+  for (let attempt = 1; attempt <= TVP_MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': TVP_UA, Accept: 'application/json' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(TVP_ATTEMPT_TIMEOUT_MS),
+      });
+      if (res.ok) return await res.text();
+      // geo-403 / expired id / other 4xx — deterministic, fail fast
+      if (res.status !== 429 && res.status < 500) return null;
+    } catch {
+      /* network / timeout — transient, fall through to the retry */
+    }
   }
+  return null; // transient on every attempt — callers fail-soft
 }
 
 /** GET a TVP API url → parsed JSON, or null on any failure. */
