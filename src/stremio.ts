@@ -31,7 +31,7 @@ export interface ManifestCatalog {
   type: StremioType;
   id: string;
   name: string;
-  extraSupported?: { name: string }[];
+  extraSupported?: string[];
 }
 
 /**
@@ -44,13 +44,13 @@ export const TVP_CATALOGS: ManifestCatalog[] = [
     type: 'series',
     id: 'tvp-seriale',
     name: 'TVP Seriale',
-    extraSupported: [{ name: 'search' }, { name: 'skip' }],
+    extraSupported: ['search', 'skip'],
   },
   {
     type: 'movie',
     id: 'tvp-filmy',
     name: 'TVP Filmy',
-    extraSupported: [{ name: 'search' }, { name: 'skip' }],
+    extraSupported: ['search', 'skip'],
   },
 ];
 
