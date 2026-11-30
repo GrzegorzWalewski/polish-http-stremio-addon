@@ -8,8 +8,9 @@ services:
       - "7777:7777"
     environment:
       PORT: 7777
-      # uncomment when the Caddy HTTPS setup is live (see README):
-      # ADDON_PUBLIC_URL: https://polhttp.example.com
+      # public URL baked into stream/proxy links — must match the Caddy
+      # hostname that fronts this addon (see README):
+      ADDON_PUBLIC_URL: https://polhttp.alcony.pl
       # compose network address — overrides the localhost value in .env
       FLARESOLVERR_URL: http://flaresolverr:8191
       # filman auto-session cache lives on a persistent volume (the session
@@ -34,25 +35,36 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    # attaches to the external network shared with the rd-embed project's
+    # Caddy edge, which routes https://polhttp.alcony.pl -> addon:7777
+    networks:
+        - default
+        - caddy-shared
 
-  # HTTPS front for LAN/LAN-external access — Stremio requires https for any
-  # non-localhost addon URL. DNS-01 cert issuance needs no inbound port 80.
-  # CLOUDFLARE_API_TOKEN comes from this project's gitignored .env.
-  caddy:
-    build:
-      context: .
-      dockerfile: Dockerfile.caddy
-    ports:
-      - "443:443"
-    environment:
-      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in .env}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - addon
-    restart: unless-stopped
+  # 443 ingress for this stack is served by the rd-embed project's Caddy
+  # (single shared edge; hostname-based routing over the external
+  # caddy-shared network) — only one edge can bind host :443, and the
+  # rd-embed stack was there first. To run this stack fully self-contained
+  # instead, uncomment this service and drop the addon's caddy-shared
+  # attachment above.
+  # HTTPS front — Stremio requires https for any non-localhost addon URL.
+  # DNS-01 cert issuance needs no inbound port 80. CLOUDFLARE_API_TOKEN
+  # comes from this project's gitignored .env.
+  # caddy:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.caddy
+  #   ports:
+  #     - "443:443"
+  #   environment:
+  #     CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in .env}
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   depends_on:
+  #     - addon
+  #   restart: unless-stopped
 
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
@@ -67,5 +79,12 @@ services:
 
 volumes:
   filman-session:
-  caddy-data:
-  caddy-config:
+  # cert/config storage for the commented-out caddy service above
+  # caddy-data:
+  # caddy-config:
+
+networks:
+    # external network shared with the rd-embed project's Caddy edge —
+    # it routes https://polhttp.alcony.pl -> addon:7777
+    caddy-shared:
+      external: true
