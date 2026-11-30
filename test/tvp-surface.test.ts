@@ -632,6 +632,9 @@ describe('getStreams — tvp: branch', () => {
     expect(s.externalUrl).toBeUndefined();
     expect(s.name).toBe('PolHTTP\n—\ntvp');
     expect(s.title).toContain('TVP VOD (S10E961)'); // TVP-native S/E surfaced
+    // stable group across episodes → Stremio's Next button loads the next
+    // episode's matching row without dropping to the sources screen
+    expect(s.behaviorHints?.bingeGroup).toBe('polhttp-tvp-na-pl');
     // TVP-only traffic: seasons + episodes + playlist + the media probe
     expect(fetchedUrls()).toEqual([
       tvpSeasonsUrl(SERIAL_ID),
@@ -661,6 +664,7 @@ describe('getStreams — tvp: branch', () => {
     expect(s.name).toBe('PolHTTP\n—\ntvp');
     expect(s.title).toContain('TVP VOD (płatne)'); // clearly marked as paid
     expect(s.title).toContain('(open in browser)');
+    expect(s.behaviorHints?.bingeGroup).toBeUndefined(); // paywall breaks the binge chain
     // playlist first, then the single failure-path detail fetch for the page URL
     expect(fetchedUrls()).toEqual([tvpPlaylistUrl(AD_ASTRA_ID), tvpProductUrl(AD_ASTRA_ID)]);
     expect(fetchedUrls().some((u) => /tmdb|themoviedb/i.test(u))).toBe(false);
@@ -686,6 +690,7 @@ describe('getStreams — tvp: branch', () => {
     expect(s.externalUrl).toBe('https://vod.tvp.pl/x,S02E05,888');
     expect(s.url).toBeUndefined();
     expect(s.title).toContain('TVP VOD (płatne) (S02E05)'); // S/E kept on the paid row
+    expect(s.behaviorHints?.bingeGroup).toBeUndefined(); // paywall breaks the binge chain
     // seasons + episodes only — the locked episode never reaches the playlist
     expect(fetchedUrls()).toEqual([tvpSeasonsUrl(99009), tvpEpisodesUrl(99009, 99010)]);
   });

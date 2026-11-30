@@ -141,6 +141,9 @@ export interface StremioStream {
   behaviorHints?: {
     proxyHeaders?: Record<string, string>;
     notWebReady?: boolean;
+    /** identical string across consecutive episodes → Stremio's Next
+     * button / auto-play loads the matching row without leaving the player */
+    bingeGroup?: string;
   };
 }
 
@@ -183,6 +186,16 @@ export function audioSubsFromLanguage(language: string | null): { audio: string;
 /** Rows kept per provider — some emit dozens of near-identical variants. */
 const MAX_PER_PROVIDER = 4;
 const MAX_TOTAL = 30;
+
+/**
+ * Binge-group key: provider + quality + language. Stremio plays the next
+ * episode without leaving the player when it finds a row with the exact
+ * same group among the next episode's streams — so the key must stay stable
+ * across episodes of a series while still separating quality/audio variants.
+ */
+export function bingeGroupFor(r: StreamResult): string {
+  return `polhttp-${r.provider}-${r.quality ?? 'na'}-${r.language ?? 'na'}`.toLowerCase();
+}
 
 /**
  * Map provider StreamResults to Stremio streams: direct URLs → `{url}`,
@@ -240,6 +253,14 @@ export function toStremioStreams(results: StreamResult[], meta?: StreamMeta): St
         name: leftLabel(r),
         title: rightLabel(r),
         url: proxyUrlFor(addonBaseUrl(), r.url, hdrs),
+        // same provider + quality + language on the next episode → Stremio
+        // loads this row directly (Next button / end-of-episode auto-play).
+        // External rows deliberately get no group: auto-opening a browser
+        // link (or a paywalled TVP episode) mid-binge would be worse than
+        // landing on the sources list.
+        behaviorHints: {
+          bingeGroup: bingeGroupFor(r),
+        },
       };
       playable.push(s);
     } else {

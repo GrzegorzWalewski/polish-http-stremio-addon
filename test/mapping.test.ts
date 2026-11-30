@@ -111,4 +111,32 @@ describe('toStremioStreams', () => {
     );
     expect(toStremioStreams(spread)).toHaveLength(30);
   });
+
+  it('tags playable rows with a stable bingeGroup (Next-episode auto-play)', () => {
+    const streams = toStremioStreams(
+      [result({ url: 'https://cdn.example/v.m3u8' })],
+      meta
+    );
+    // provider + quality + language, lowercased — identical across the
+    // episodes of a series, so Stremio can match the next episode's row
+    expect(streams[0].behaviorHints?.bingeGroup).toBe('polhttp-cda.pl-1080p-lektor pl');
+  });
+
+  it('separates bingeGroups per quality/language variant', () => {
+    const groups = toStremioStreams([
+      result({ url: 'https://x.example/a.m3u8' }),
+      result({ url: 'https://x.example/b.m3u8', quality: '720p' }),
+      result({ url: 'https://x.example/c.m3u8', language: 'Napisy' }),
+    ]).map((s) => s.behaviorHints?.bingeGroup);
+    expect(new Set(groups).size).toBe(3);
+  });
+
+  it('omits bingeGroup on external rows — never auto-open browser links', () => {
+    const streams = toStremioStreams(
+      [result({ url: 'https://site.pl/film/x' })],
+      meta
+    );
+    expect(streams[0].externalUrl).toBe('https://site.pl/film/x');
+    expect(streams[0].behaviorHints?.bingeGroup).toBeUndefined();
+  });
 });
