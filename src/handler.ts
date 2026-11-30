@@ -10,9 +10,10 @@ import {
   type StreamResult,
 } from 'movies-series-fetcher/lib';
 import { TtlCache, SingleFlight } from './cache.js';
-import { warmUp } from './proxy.js';
+import { PROBE_TIMEOUT_MS, probeMediaUrl, warmUp } from './proxy.js';
 import {
   StreamIdError,
+  isDirectUrl,
   type ParsedStreamId,
   type StremioStream,
   type StreamMeta,
@@ -50,6 +51,11 @@ export interface StreamOutcome {
 
 const streamCache = new TtlCache<StreamOutcome>();
 const flight = new SingleFlight();
+
+/** Rows carrying playback headers are provider/resolver-verified media. */
+function hasHeaders(r: StreamResult): boolean {
+  return !!r.headers && Object.keys(r.headers).length > 0;
+}
 
 /** Recent provider warnings — surfaced by /healthz for debugging. */
 export const lastWarnings: { at: number; text: string }[] = [];
@@ -128,18 +134,61 @@ async function runProviders(
 
 /**
  * Resolver stage: known hoster embeds → direct media URLs (concurrently,
- * 15s each, hard stage budget 20s). Unresolved embeds and site pages keep
- * their original URL (the addon maps them to external links).
+ * per-embed timeout, hard stage budget 16s). Unresolved embeds and site
+ * pages keep their original URL (the addon maps them to external links).
+ *
+ * Two gating rules protect the playable set:
+ *  1. Rows already carrying playback headers are provider-verified direct
+ *     media (signed cda/freedisc CDN links). The host registry may still
+ *     classify them as 'embed', but the embed resolver can only fail on
+ *     them (resolveCda expects /video/<id> or ebd shapes) — so they skip
+ *     the resolver entirely.
+ *  2. Extension-matched rows WITHOUT headers and WITHOUT a resolver verdict
+ *     look playable, but some hoster download pages use media-looking
+ *     filenames (filemoon /d/<file>.mp4 → 206 text/html). A Range
+ *     content-type probe verifies them; non-media responses are dropped —
+ *     dead weight as a stream (the proxy would hand the player html, and
+ *     demoting them to externalUrl would only advertise a junk download
+ *     page in the browser).
  */
-async function resolveStage(results: StreamResult[]): Promise<StreamResult[]> {
+export async function resolveStage(results: StreamResult[]): Promise<StreamResult[]> {
   const t0 = performance.now();
   const host = (u: string): string => new URL(u).host;
   let resolvedCount = 0;
+  let droppedCount = 0;
 
-  const tasks = results.map(async (r): Promise<StreamResult> => {
+  // a probe must never push a row past the stage budget guard: cap it to
+  // the remaining budget (minus a small margin), with a 1s floor
+  const probeBudget = (): number =>
+    Math.max(
+      1_000,
+      Math.min(PROBE_TIMEOUT_MS, RESOLVE_STAGE_BUDGET_MS - (performance.now() - t0) - 500)
+    );
+
+  // returns true when the row was dropped (probe says non-media)
+  const probeDrop = async (r: StreamResult, note: string): Promise<boolean> => {
+    if (await probeMediaUrl(r.url, probeBudget()) !== false) return false;
+    droppedCount++;
+    console.log(
+      `${new Date().toISOString()} probe DROP ${host(r.url)} (${note})`
+    );
+    return true;
+  };
+
+  const tasks = results.map(async (r): Promise<StreamResult | null> => {
+    // (1) provider-verified header rows: already-direct — pre-warm (with
+    // the headers: cda/freedisc CDNs reject header-less prefetches) and
+    // never hand them to the embed resolver
+    if (hasHeaders(r)) {
+      warmUp(r.url, r.headers);
+      return r;
+    }
     if (classifyStreamUrl(r.url) !== 'embed') {
-      // already-direct progressive media also gets pre-warmed (with its
-      // headers — cda/freedisc CDNs reject header-less prefetches)
+      // (2) extension match without headers and without a resolver
+      // verdict → confirm media before the row is exposed as playable
+      if (isDirectUrl(r.url) && (await probeDrop(r, 'non-media content-type'))) {
+        return null;
+      }
       warmUp(r.url, r.headers);
       return r;
     }
@@ -150,6 +199,12 @@ async function resolveStage(results: StreamResult[]): Promise<StreamResult[]> {
       console.log(
         `${new Date().toISOString()} resolve MISS ${host(r.url)} ${ms}ms (external link)`
       );
+      // registry embed on a media-looking filename (filemoon /d/…mp4):
+      // same playable trap as above — probe before the player gets it
+      if (isDirectUrl(r.url) && (await probeDrop(r, 'non-media after resolve MISS'))) {
+        return null;
+      }
+      warmUp(r.url, r.headers);
       return r;
     }
     resolvedCount++;
@@ -170,14 +225,19 @@ async function resolveStage(results: StreamResult[]): Promise<StreamResult[]> {
   // resolveEmbed already enforces the per-embed timeout; the race guard
   // only protects against a stuck resolveEmbed implementation
   const out = await Promise.race([
-    Promise.all(tasks),
+    Promise.all(tasks).then((rows) =>
+      rows.filter((r): r is StreamResult => r !== null)
+    ),
     new Promise<StreamResult[]>((resolve) =>
       setTimeout(() => resolve(results), RESOLVE_STAGE_BUDGET_MS)
     ),
   ]);
-  const embeds = results.filter((r) => classifyStreamUrl(r.url) === 'embed').length;
+  // denominator: only rows actually sent to the resolver (header rows skip it)
+  const attempted = results.filter(
+    (r) => !hasHeaders(r) && classifyStreamUrl(r.url) === 'embed'
+  ).length;
   console.log(
-    `${new Date().toISOString()} resolve stage: ${resolvedCount}/${embeds} embeds resolved in ${Math.round(performance.now() - t0)}ms`
+    `${new Date().toISOString()} resolve stage: ${resolvedCount}/${attempted} embeds resolved, ${droppedCount} dropped (non-media) in ${Math.round(performance.now() - t0)}ms`
   );
   return out;
 }

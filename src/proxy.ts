@@ -124,6 +124,81 @@ export function warmUp(target: string, headers?: Record<string, string>): void {
   });
 }
 
+/** Ceiling for media content-type probes (see probeMediaUrl). */
+export const PROBE_TIMEOUT_MS = 8_000;
+
+/**
+ * Content types accepted as playable media — mirrors the fetcher's
+ * resolver probes (maxvod & co): video containers, HLS playlists and
+ * raw byte streams. Hoster "download" pages answer with text/html.
+ */
+const MEDIA_CT_RE =
+  /^(video\/|application\/(vnd\.apple\.mpegurl|x-mpegurl|octet-stream))/i;
+
+/**
+ * Media probe for extension-matched stream rows that carry NO playback
+ * headers and were not verified by any resolver: some hoster download
+ * pages use media-looking filenames (filemoon /d/<file>.mp4) and answer
+ * range requests with 206 text/html — the addon must not expose those
+ * as playable (the proxy would hand the player an html page).
+ *
+ * One ranged request, headers only (Range: bytes=0-1) — the same fetch
+ * shape warmUp uses, so the URL is tested exactly the way the proxy
+ * will request it later. Verdict (never rejects):
+ *   true  — confirmed media; a fresh warm entry short-circuits to true
+ *           with no fetch (the warm cache only ever holds successful
+ *           media prefetches, so a warmed URL is already verified)
+ *   false — the server responded with a non-media content type; the
+ *           row is dead weight as a stream and should be dropped
+ *   null  — unverifiable (fetch failed / timed out / no content-type
+ *           header): keep the row, matching the pre-probe behavior
+ */
+export async function probeMediaUrl(
+  target: string,
+  timeoutMs: number = PROBE_TIMEOUT_MS
+): Promise<boolean | null> {
+  const entry = warm.get(target);
+  if (
+    warmFresh(entry) &&
+    (!entry.contentType || MEDIA_CT_RE.test(entry.contentType))
+  ) {
+    return true;
+  }
+  let host: string;
+  try {
+    host = new URL(target).host;
+  } catch {
+    return null;
+  }
+  try {
+    return await withHostSlot(host, async (): Promise<boolean | null> => {
+      let res: Response;
+      try {
+        res = await fetch(target, {
+          headers: {
+            'accept-encoding': 'identity',
+            Range: 'bytes=0-1',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(Math.min(timeoutMs, PROBE_TIMEOUT_MS)),
+        });
+      } catch {
+        return null; // network error / timeout — unverifiable, keep the row
+      }
+      const ct = res.headers.get('content-type');
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* already gone */
+      }
+      if (!ct) return null; // no content-type — can't tell, keep the row
+      return MEDIA_CT_RE.test(ct);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function proxyUrlFor(
   baseUrl: string,
   target: string,
