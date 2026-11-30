@@ -453,7 +453,7 @@ async function fetchTvpVideos(serialId: string): Promise<TvpVideo[]> {
     for (const ep of episodes) {
       if (ep.id == null || ep.number == null) continue;
       videos.push({
-        id: `${serialId}:${season.number}:${ep.number}`,
+        id: `tvp:${serialId}:${season.number}:${ep.number}`,
         season: season.number,
         episode: ep.number,
         title: tvpTitle(ep.title),

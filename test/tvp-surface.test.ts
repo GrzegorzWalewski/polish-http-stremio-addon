@@ -423,7 +423,7 @@ describe('getTvpMeta', () => {
     expect(meta?.background).toBe(ART_URL); // artworks['16x9'] preferred over images['16x9']
     expect(meta?.videos).toEqual([
       {
-        id: '277715:1:1',
+        id: 'tvp:277715:1:1',
         season: 1,
         episode: 1,
         title: 'Odcinek 1',
@@ -431,7 +431,7 @@ describe('getTvpMeta', () => {
         released: '2026-11-24T19:10:00.000Z',
       },
       {
-        id: '277715:1:3',
+        id: 'tvp:277715:1:3',
         season: 1,
         episode: 3,
         title: 'Odcinek 3',
@@ -439,7 +439,7 @@ describe('getTvpMeta', () => {
         released: '2026-11-24T19:10:00.000Z',
       },
       {
-        id: '277715:10:961',
+        id: 'tvp:277715:10:961',
         season: 10,
         episode: 961,
         title: 'Odcinek 961',
@@ -447,7 +447,7 @@ describe('getTvpMeta', () => {
         released: '2026-11-24T19:10:00.000Z',
       },
       {
-        id: '277715:10:962',
+        id: 'tvp:277715:10:962',
         season: 10,
         episode: 962,
         title: 'Odcinek 962', // trimmed
