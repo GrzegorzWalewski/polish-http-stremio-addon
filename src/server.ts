@@ -4,6 +4,7 @@ import { MANIFEST, parseStreamId, StreamIdError, streamResponse } from './stremi
 import { getStreams, lastWarnings, streamCacheSize, UpstreamNotFoundError } from './handler.js';
 import { landingHtml } from './landing.js';
 import { handleProxy } from './proxy.js';
+import { startWarmup } from './warmup.js';
 
 loadEnvFile();
 
@@ -121,4 +122,6 @@ server.listen(PORT, () => {
   if (!process.env.TMDB_READ_TOKEN) {
     console.warn('TMDB_READ_TOKEN is not set — stream requests will return 503.');
   }
+  // CF solve warm-up: fire-and-forget, never blocks startup (src/warmup.ts)
+  startWarmup();
 });

@@ -59,7 +59,9 @@ services:
     environment:
       LOG_LEVEL: info
     restart: unless-stopped
-    # uncomment to reach FlareSolverr from the host (e.g. for msf CLI runs)
+    # host access is served by the standalone `flaresolverr` container that
+    # publishes 8191 (used by npm run dev and the msf CLI); publishing here
+    # as well would conflict with it, so the compose one stays internal-only.
     # ports:
     #   - "8191:8191"
 
