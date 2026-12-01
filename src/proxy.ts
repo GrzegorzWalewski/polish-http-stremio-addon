@@ -276,6 +276,73 @@ export function rewritePlaylist(
     .join('\n');
 }
 
+/**
+ * Stremio on Android TV (Media3/ExoPlayer) selects the "Audiodeskrypcja"
+ * (audio-description) audio rendition even though the manifest flags it
+ * AUTOSELECT=NO,DEFAULT=NO — playback then runs the AD dub with no way
+ * back. Strip those renditions from proxied master playlists so players
+ * cannot select them at all.
+ *
+ * FAIL-SAFE by construction: every #EXT-X-MEDIA line is parsed and its
+ * TYPE=AUDIO renditions counted per GROUP-ID first; an AD line is removed
+ * only when its group keeps at least one other audio rendition (an AD-only
+ * group is left intact). Non-AUDIO renditions (SUBTITLES, CLOSED-CAPTIONS),
+ * lines that fail to parse and everything else stay byte-identical.
+ */
+const AD_NAME_RE = /audiodeskrypcj|audio\s*description/i;
+
+/** `ATTR=VALUE` pairs of a tag line, quoted values respected. */
+const TAG_ATTR_RE = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/g;
+
+function tagAttrs(tag: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  for (const m of tag.matchAll(TAG_ATTR_RE)) {
+    const v = m[2];
+    attrs.set(m[1], v.length > 1 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v);
+  }
+  return attrs;
+}
+
+export function filterAudioDescriptionRenditions(text: string): string {
+  const lines = text.split('\n');
+
+  /** per line: GROUP-ID + AD flag for a fully parsed TYPE=AUDIO rendition, else null */
+  const audio: ({ group: string; ad: boolean } | null)[] = [];
+  const counts = new Map<string, { total: number; ad: number }>();
+
+  for (const line of lines) {
+    const t = line.trim();
+    const attrs = t.startsWith('#EXT-X-MEDIA:') ? tagAttrs(t) : null;
+    const group = attrs?.get('GROUP-ID');
+    const name = attrs?.get('NAME');
+    if (
+      !attrs ||
+      attrs.get('TYPE')?.toUpperCase().trim() !== 'AUDIO' ||
+      group === undefined ||
+      name === undefined
+    ) {
+      audio.push(null); // not a fully parseable audio rendition — never removed
+      continue;
+    }
+    const ad = AD_NAME_RE.test(name);
+    audio.push({ group, ad });
+    const c = counts.get(group) ?? { total: 0, ad: 0 };
+    c.total++;
+    if (ad) c.ad++;
+    counts.set(group, c);
+  }
+
+  // pass 2: drop an AD line only while a non-AD sibling stays in its group
+  return lines
+    .filter((_, i) => {
+      const a = audio[i];
+      if (!a?.ad) return true;
+      const c = counts.get(a.group);
+      return !c || c.total === c.ad; // would empty the group — keep the line
+    })
+    .join('\n');
+}
+
 function upstreamHeaders(req: http.IncomingMessage, url: URL): Record<string, string> {
   const headers: Record<string, string> = {
     'accept-encoding': 'identity', // no gzip — range math must stay linear
@@ -440,14 +507,15 @@ export async function handleProxy(
     out['accept-ranges'] = 'bytes';
 
     // HLS playlists: rewrite relative URIs so segments keep flowing through
-    // the proxy (or straight to the CDN when the playlist uses absolute URIs)
+    // the proxy (or straight to the CDN when the playlist uses absolute URIs);
+    // masters also drop audio-description renditions (see above)
     const ct = upstream.headers.get('content-type') ?? '';
     const isHls =
       HLS_CT_RE.test(ct) || /\.m3u8(\?|#|$)/i.test(parsed.pathname + parsed.search);
     if (isHls && upstream.ok && upstream.body) {
       const text = await upstream.text();
       const body = rewritePlaylist(
-        text,
+        filterAudioDescriptionRenditions(text),
         parsed,
         selfBaseUrl(req),
         url.searchParams.get('h')
