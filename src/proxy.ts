@@ -352,6 +352,11 @@ export async function handleProxy(
   res: http.ServerResponse,
   url: URL
 ): Promise<void> {
+  // Browser players (hls.js on the website) cannot read proxied streams
+  // without CORS; Stremio's native player does not enforce it. Mirrors
+  // setCors() in server.ts, which cannot be imported here (import cycle).
+  res.setHeader('Access-Control-Allow-Origin', '*');
+
   const target = url.searchParams.get('u');
   if (!target) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
