@@ -268,6 +268,13 @@ export interface TvpMetaPreview {
   genres?: string[];
   releaseInfo?: string;
   runtime?: string;
+  /**
+   * Non-standard extra — Stremio ignores unknown JSON fields. True when
+   * TVP flags the item payable (paid premiere) or loginRequired (needs a
+   * TVP account): "not watchable for free". The companion website renders
+   * its paid badge from this.
+   */
+  paid?: boolean;
 }
 
 const catalogCache = new TtlCache<{ metas: TvpMetaPreview[] }>();
@@ -340,6 +347,7 @@ function toMetaPreview(it: TvpCatalogItem, type: StremioType): TvpMetaPreview {
     genres: tvpGenres(it),
     releaseInfo: it.year != null ? String(it.year) : undefined,
     runtime: tvpRuntime(it.duration),
+    paid: it.payable === true || it.loginRequired === true,
   };
 }
 
@@ -352,6 +360,8 @@ export interface TvpVideo {
   title?: string;
   thumbnail?: string;
   released?: string;
+  /** non-standard extra — this episode is payable/loginRequired */
+  paid?: boolean;
 }
 
 export interface TvpMetaDetail {
@@ -368,6 +378,8 @@ export interface TvpMetaDetail {
   cast?: string[];
   /** series only: seasons → episodes, TVP-native numbering (incl. payable) */
   videos?: TvpVideo[];
+  /** non-standard extra — same paid semantics as preview metas */
+  paid?: boolean;
 }
 
 const metaCache = new TtlCache<TvpMetaDetail>();
@@ -429,6 +441,7 @@ async function fetchTvpMetaDetail(
     releaseInfo: d.year != null ? String(d.year) : undefined,
     runtime: tvpRuntime(d.duration),
     cast: tvpCast(d),
+    paid: d.payable === true || d.loginRequired === true,
   };
   if (type === 'series') {
     meta.videos = await fetchTvpVideos(productId);
@@ -459,6 +472,7 @@ async function fetchTvpVideos(serialId: string): Promise<TvpVideo[]> {
         title: tvpTitle(ep.title),
         thumbnail: tvpThumbnail(ep),
         released: tvpReleased(ep),
+        paid: ep.payable === true || ep.loginRequired === true,
       });
     }
   }

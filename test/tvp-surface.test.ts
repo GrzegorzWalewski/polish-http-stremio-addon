@@ -191,6 +191,7 @@ describe('getTvpCatalog', () => {
         genres: ['Seriale'],
         releaseInfo: '2017',
         runtime: '45 min', // 2700 seconds → Math.round(2700/60)
+        paid: false, // payable: false → free
       },
     ]);
     expect(metas[0].poster).toMatch(/^https:\/\//); // no scheme-relative leak
@@ -234,6 +235,7 @@ describe('getTvpCatalog', () => {
               serialItem(),
               { id: 3541283, title: 'Na sygnale — odc. 961', type: 'EPISODE' }, // `type` spelling, wrong type
               serialItem({ id: 999, title: ' Płatny serial', payable: true, type_: undefined, type: 'SERIAL' }), // `type` spelling, paid — stays
+              serialItem({ id: 1212, title: ' Serial z logowaniem', loginRequired: true, type_: undefined, type: 'SERIAL' }), // account-gated — also paid
               { title: 'no id item' }, // dropped
               { id: 123, type_: 'VOD', title: 'Film o sygnale' }, // VOD — dropped in a serial search
             ],
@@ -243,8 +245,10 @@ describe('getTvpCatalog', () => {
 
     const { metas } = await getTvpCatalog('series', { search: 'sygnale' });
 
-    expect(metas.map((m) => m.id)).toEqual(['tvp:277715', 'tvp:999']);
-    expect(metas.map((m) => m.name)).toEqual(['Na sygnale', 'Płatny serial']); // trimmed
+    expect(metas.map((m) => m.id)).toEqual(['tvp:277715', 'tvp:999', 'tvp:1212']);
+    expect(metas.map((m) => m.name)).toEqual(['Na sygnale', 'Płatny serial', 'Serial z logowaniem']); // trimmed
+    // paid = payable || loginRequired — free serial false, both gated ones true
+    expect(metas.map((m) => m.paid)).toEqual([false, true, true]);
     expect(fetchedUrls()).toEqual([tvpSearchUrl('sygnale', 'SERIAL')]); // serials NEVER come from /search/VOD
     expect(fetchedUrls()[0]).toContain('/search/SERIAL');
   });
@@ -283,6 +287,7 @@ describe('getTvpCatalog', () => {
         genres: [],
         releaseInfo: '2024',
         runtime: '90 min',
+        paid: false, // no payable flags → free
       },
     ]);
     expect(fetchedUrls()).toEqual([tvpSearchUrl('loft', 'VOD')]);
@@ -325,7 +330,7 @@ describe('getTvpCatalog', () => {
 // --- meta ---------------------------------------------------------------------
 
 describe('getTvpMeta', () => {
-  it('shapes a movie meta (seconds→minutes runtime, array images, trimmed name)', async () => {
+  it('shapes a movie meta (seconds→minutes runtime, array images, trimmed name, paid flag)', async () => {
     route([
       [
         tvpProductUrl(AD_ASTRA_ID),
@@ -334,6 +339,7 @@ describe('getTvpMeta', () => {
             id: AD_ASTRA_ID,
             title: ' Ad Astra', // live drift: leading space
             type_: 'VOD',
+            payable: true, // the payable movie from the live catalog
             lead: '<p>Fantastyka <b>naukowa</b> z Bradem Pittem.</p>',
             description: '<p>Full description, unused when lead is set.</p>',
             year: 2019,
@@ -362,6 +368,7 @@ describe('getTvpMeta', () => {
       releaseInfo: '2019',
       runtime: '118 min', // Math.round(7079 / 60)
       cast: ['Brad Pitt', 'Tommy Lee Jones'],
+      paid: true, // payable → paid badge
     });
     expect(meta?.videos).toBeUndefined();
     expect(meta?.poster).toMatch(/^https:\/\//);
@@ -419,6 +426,7 @@ describe('getTvpMeta', () => {
     const meta = await getTvpMeta('series', 'tvp:277715');
 
     expect(meta?.name).toBe('Na sygnale');
+    expect(meta?.paid).toBe(false); // free serial — no payable/loginRequired
     expect(meta?.poster).toBe(WIDE_URL); // no 3x4 on this detail → 16x9 fallback
     expect(meta?.background).toBe(ART_URL); // artworks['16x9'] preferred over images['16x9']
     expect(meta?.videos).toEqual([
@@ -429,6 +437,7 @@ describe('getTvpMeta', () => {
         title: 'Odcinek 1',
         thumbnail: WIDE_URL,
         released: '2026-11-24T19:10:00.000Z',
+        paid: false,
       },
       {
         id: 'tvp:277715:1:3',
@@ -437,6 +446,7 @@ describe('getTvpMeta', () => {
         title: 'Odcinek 3',
         thumbnail: WIDE_URL,
         released: '2026-11-24T19:10:00.000Z',
+        paid: false,
       },
       {
         id: 'tvp:277715:10:961',
@@ -445,6 +455,7 @@ describe('getTvpMeta', () => {
         title: 'Odcinek 961',
         thumbnail: WIDE_URL,
         released: '2026-11-24T19:10:00.000Z',
+        paid: false,
       },
       {
         id: 'tvp:277715:10:962',
@@ -453,6 +464,7 @@ describe('getTvpMeta', () => {
         title: 'Odcinek 962', // trimmed
         thumbnail: WIDE_URL,
         released: '2026-11-24T19:10:00.000Z',
+        paid: true, // the payable prapremiera
       },
     ]);
     expect(meta?.videos?.[0].thumbnail).toMatch(/^https:\/\//);
